@@ -3,7 +3,7 @@ import json, datetime
 import backend.config as config
 
 class ConnectionManager:
-    def _init_(self):
+    def __init__(self):
         self.active_rooms = {}
         self.waiting_room = {}
 
@@ -47,3 +47,6 @@ class ConnectionManager:
                 break
 
 connection_manager = ConnectionManager()
+
+
+

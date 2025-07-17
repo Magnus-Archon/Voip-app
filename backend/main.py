@@ -4,7 +4,7 @@ import uvicorn
 
 from backend.auth import verify_token
 from backend.signaling import connection_manager
-from backend.admin import admin_router
+from backend.admin import router as admin_router
 # from backend.whisper_service import transcribe_audio
 
 app = FastAPI()
@@ -29,3 +29,5 @@ async def websocket_endpoint(websocket: WebSocket, room_id: str, token: dict = D
 
 if __name__ == "__main__":
     uvicorn.run("backend.main:app", host="0.0.0.0", port=8000, reload=True)
+
+
