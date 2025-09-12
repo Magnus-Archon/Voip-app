@@ -1,0 +1,11 @@
+{
+  "name": "signaling-db-app",
+  "description": "A VoIP application with signaling and database integration.",
+  "port": 3000,
+  "dbURI": "mongodb://localhost:27017/signaling_db",
+  "routes": [
+    "/start-call",
+    "/send-chat",
+    "/join-meeting"
+  ]
+}
