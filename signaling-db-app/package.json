@@ -10,7 +10,8 @@
   "dependencies": {
     "dotenv": "^17.2.2",
     "express": "^4.21.2",
-    "mongoose": "^5.13.23"
+    "mongoose": "^5.13.23",
+    "ws": "^8.18.3"
   },
   "author": "",
   "license": "ISC"

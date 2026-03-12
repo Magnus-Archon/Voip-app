@@ -15,34 +15,72 @@ let displayName = null;
 let remoteVideoEl = null;
 let localVideoEl = null;
 let signalingUrl = null;
+let participants = new Map(); // id -> {name, el}
+let isSelfPrimary = false;   // controls whether self-view is primary or thumbnail
+
 
 function log(...args) { console.debug('[signaling]', ...args); }
 
+function layoutVideoElements() {
+  const videoArea = document.getElementById('video-area');
+  const primaryContainer = document.getElementById('primary-video');
+  const pipContainer = document.getElementById('pip-container');
+  if (!videoArea || !primaryContainer || !pipContainer || !localVideoEl || !remoteVideoEl) return;
+
+  // move elements without recreating them
+  primaryContainer.innerHTML = '';
+  pipContainer.innerHTML = '';
+
+  if (isSelfPrimary) {
+    videoArea.classList.add('self-primary');
+    videoArea.classList.remove('remote-primary');
+    primaryContainer.appendChild(localVideoEl);
+    pipContainer.appendChild(remoteVideoEl);
+  } else {
+    videoArea.classList.add('remote-primary');
+    videoArea.classList.remove('self-primary');
+    primaryContainer.appendChild(remoteVideoEl);
+    pipContainer.appendChild(localVideoEl);
+  }
+}
+
 function ensureVideoElements() {
+  const fallbackParent = document.getElementById('video-area') || document.getElementById('video-grid') || document.body;
+
   if (!localVideoEl) {
     localVideoEl = document.getElementById('localVideo');
     if (!localVideoEl) {
       localVideoEl = document.createElement('video');
       localVideoEl.id = 'localVideo';
       localVideoEl.autoplay = true;
-      localVideoEl.muted = true;
-      localVideoEl.style.width = '180px';
-      document.body.appendChild(localVideoEl);
+      localVideoEl.muted = true; // mute local preview to avoid feedback
+      localVideoEl.playsInline = true;
+      fallbackParent.appendChild(localVideoEl);
     }
+    // clicking self-view toggles primary focus
+    localVideoEl.addEventListener('click', () => {
+      isSelfPrimary = !isSelfPrimary;
+      layoutVideoElements();
+    });
   }
+
   if (!remoteVideoEl) {
     remoteVideoEl = document.getElementById('remoteVideo');
     if (!remoteVideoEl) {
       remoteVideoEl = document.createElement('video');
       remoteVideoEl.id = 'remoteVideo';
       remoteVideoEl.autoplay = true;
-      remoteVideoEl.style.width = '360px';
-      document.body.appendChild(remoteVideoEl);
+      remoteVideoEl.playsInline = true;
+      remoteVideoEl.muted = false;
+      fallbackParent.appendChild(remoteVideoEl);
     }
   }
+
+  layoutVideoElements();
 }
 
-async function getLocalMedia(constraints = { audio: true, video: true }) {
+async function getLocalMedia(constraints = { audio: true, video: false }) {
+  // default: video off (camera not requested) to mirror Google Meet behavior
   try {
     localStream = await navigator.mediaDevices.getUserMedia(constraints);
     ensureVideoElements();
@@ -54,47 +92,33 @@ async function getLocalMedia(constraints = { audio: true, video: true }) {
   }
 }
 
-function createPeerConnection() {
-  pc = new RTCPeerConnection({ iceServers: [DEFAULT_STUN] });
-
-  pc.onicecandidate = (e) => {
-    if (e.candidate && ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'candidate', candidate: e.candidate, room: roomId }));
-    }
-  };
-
-  pc.ontrack = (e) => {
-    log('ontrack', e);
-    ensureVideoElements();
-    // prefer first remote stream
-    remoteVideoEl.srcObject = e.streams[0] || e.stream;
-  };
-
-  pc.ondatachannel = (ev) => {
-    log('ondatachannel', ev.channel.label);
-    setupDataChannel(ev.channel);
-  };
-
-  // attach local tracks
-  if (localStream) {
-    for (const t of localStream.getTracks()) pc.addTrack(t, localStream);
+// when a remote participant is known, create a video element and show name
+function addOrUpdateParticipant(id, name) {
+  if (participants.has(id)) {
+    const p = participants.get(id);
+    p.name = name;
+    p.el.querySelector('.p-name').textContent = name;
+    return;
   }
-
-  return pc;
+  const li = document.createElement('li');
+  li.id = `p-${id}`;
+  li.innerHTML = `<span class="p-name">${name}</span>`;
+  participants.set(id, { name, el: li });
+  window.dispatchEvent(new CustomEvent('participants:updated', { detail: Array.from(participants.values()).map(p=>p.name) }));
+  const list = document.getElementById('participantList');
+  if (list) list.appendChild(li);
 }
 
-function setupDataChannel(dc) {
-  dataChannel = dc;
-  dataChannel.onopen = () => log('datachannel open');
-  dataChannel.onmessage = (e) => {
-    log('datachannel message', e.data);
-    // dispatch a simple DOM event so page can react
-    window.dispatchEvent(new CustomEvent('signaling:chat', { detail: { text: e.data } }));
-  };
-  dataChannel.onclose = () => log('datachannel closed');
-  dataChannel.onerror = (err) => console.error('datachannel error', err);
+function removeParticipant(id) {
+  const p = participants.get(id);
+  if (p) {
+    p.el.remove();
+    participants.delete(id);
+    window.dispatchEvent(new CustomEvent('participants:updated', { detail: Array.from(participants.values()).map(p=>p.name) }));
+  }
 }
 
+// modify connectWebSocket to accept name and propagate joined/left
 function connectWebSocket(room, url) {
   roomId = room;
   signalingUrl = url || signalingUrl || (() => {
@@ -107,108 +131,144 @@ function connectWebSocket(room, url) {
   ws = new WebSocket(signalingUrl);
 
   ws.onopen = () => {
-    log('ws open', signalingUrl);
-    // announce presence
+    console.debug('[signaling] ws open', signalingUrl);
     ws.send(JSON.stringify({ type: 'join', room: roomId, name: displayName }));
   };
 
   ws.onmessage = async (msg) => {
     let data;
-    try { data = JSON.parse(msg.data); } catch (e) { console.warn('invalid ws message', msg.data); return; }
-    log('ws message', data);
+    try { data = JSON.parse(msg.data); } catch (e) { return; }
+    console.debug('[signaling] ws message', data);
+
+    if (data.type === 'joined') {
+      // data.participants = [{id,name},...]
+      (data.participants || []).forEach(p => addOrUpdateParticipant(p.id, p.name));
+      addOrUpdateParticipant(data.you?.id || 'me', displayName || 'Me');
+      window.dispatchEvent(new CustomEvent('signaling:joined', { detail: { room: roomId, participants: Array.from(participants.values()).map(p=>p.name) } }));
+      return;
+    }
+
+    if (data.type === 'participant-join') {
+      addOrUpdateParticipant(data.id, data.name);
+      return;
+    }
+
+    if (data.type === 'participant-leave') {
+      removeParticipant(data.id);
+      return;
+    }
 
     if (data.type === 'offer') {
-      // remote created offer -> set remote, create answer
       if (!pc) createPeerConnection();
       await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
       ws.send(JSON.stringify({ type: 'answer', answer: pc.localDescription, room: roomId }));
-    } else if (data.type === 'answer') {
-      // recipient answered our offer
+      return;
+    } 
+
+    if (data.type === 'answer') {
       await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
-    } else if (data.type === 'candidate') {
-      try {
-        await pc.addIceCandidate(data.candidate);
-      } catch (err) {
-        console.warn('addIceCandidate failed', err);
-      }
-    } else if (data.type === 'joined') {
-      log('joined room', data);
-      // optionally start call automatically if you're the initiator or host
-    } else if (data.type === 'chat') {
-      // chat forwarded via signaling (fallback)
+      return;
+    }
+
+    if (data.type === 'candidate') {
+      try { await pc.addIceCandidate(data.candidate); } catch (e) { console.warn(e); }
+      return;
+    }
+
+    if (data.type === 'chat') {
       window.dispatchEvent(new CustomEvent('signaling:chat', { detail: { text: data.text, from: data.from } }));
+      return;
     }
   };
 
-  ws.onclose = () => log('ws closed');
-  ws.onerror = (e) => console.error('ws error', e);
+  ws.onclose = () => console.debug('[signaling] ws closed');
+  ws.onerror = (e) => console.error('[signaling] ws error', e);
 
   return ws;
 }
 
-// Public API
-
-export async function initVAD() {
-  // placeholder for voice activity detection initialization
-  log('initVAD placeholder');
-}
-
-export async function joinMeeting({ room = 'room1', name = null, signalingServerUrl = null } = {}) {
-  displayName = name || document.getElementById('displayNameInput')?.value || `guest-${Math.floor(Math.random()*1000)}`;
-  roomId = room;
-  signalingUrl = signalingServerUrl || signalingUrl;
-  await getLocalMedia({ audio: true, video: true });
-  createPeerConnection();
-  connectWebSocket(roomId, signalingUrl);
-  // create outgoing datachannel for chat
-  if (!dataChannel) {
-    const dc = pc.createDataChannel('chat');
-    setupDataChannel(dc);
-  }
-  log('joined meeting', { room: roomId, name: displayName });
-  // dispatch event so UI can switch screens
-  window.dispatchEvent(new CustomEvent('signaling:joined', { detail: { room: roomId, name: displayName } }));
-}
-
-export async function startCall() {
-  if (!pc) createPeerConnection();
-  // ensure local media
-  if (!localStream) await getLocalMedia({ audio: true, video: true });
-  // create offer
-  const offer = await pc.createOffer();
-  await pc.setLocalDescription(offer);
-  // ensure websocket connected
-  if (!ws || ws.readyState !== WebSocket.OPEN) connectWebSocket(roomId, signalingUrl);
-  // send offer over signaling
-  ws.send(JSON.stringify({ type: 'offer', offer: pc.localDescription, room: roomId, from: displayName }));
-  log('offer sent');
-}
-
-export function sendChat(text) {
-  if (dataChannel && dataChannel.readyState === 'open') {
-    dataChannel.send(text);
-  } else if (ws && ws.readyState === WebSocket.OPEN) {
-    // fallback to signaling server forwarded chat
-    ws.send(JSON.stringify({ type: 'chat', text, room: roomId, from: displayName }));
-  } else {
-    console.warn('no signaling/datachannel available to send chat');
-  }
-}
-
-export function leaveMeeting() {
-  try {
-    if (dataChannel) dataChannel.close();
-    if (pc) pc.close();
-    if (localStream) {
-      localStream.getTracks().forEach(t => t.stop());
-      localStream = null;
+// Public API attached to window for pages that load plain scripts
+window.signaling = {
+  async joinMeeting({ room = 'room1', name = null, signalingServerUrl = null, video = false } = {}) {
+    displayName = name || document.getElementById('displayNameInput')?.value || `guest-${Math.floor(Math.random()*1000)}`;
+    roomId = room;
+    signalingUrl = signalingServerUrl || signalingUrl;
+    await getLocalMedia({ audio: true, video }); // default video=false unless caller requests
+    createPeerConnection();
+    connectWebSocket(roomId, signalingUrl);
+    if (!dataChannel) {
+      const dc = pc.createDataChannel('chat');
+      setupDataChannel(dc);
     }
-    if (ws) ws.close();
-  } catch (e) { /* ignore */ }
-  pc = null;
-  dataChannel = null;
-  ws = null;
-  window.dispatchEvent(new Event('signaling:left'));
-}
+    console.debug('[signaling] joined', { room: roomId, name: displayName });
+    return { room: roomId, name: displayName };
+  },
+
+  async startCall() {
+    if (!pc) createPeerConnection();
+    if (!localStream) await getLocalMedia({ audio: true, video: true }); // start video when starting call
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    if (!ws || ws.readyState !== WebSocket.OPEN) connectWebSocket(roomId, signalingUrl);
+    ws.send(JSON.stringify({ type: 'offer', offer: pc.localDescription, room: roomId, from: displayName }));
+  },
+
+  sendChat(text) {
+    if (dataChannel && dataChannel.readyState === 'open') {
+      dataChannel.send(text);
+    } else if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'chat', text, room: roomId, from: displayName }));
+    } else console.warn('no available channel for chat');
+  },
+
+  async startScreenShare() {
+    try {
+      const disp = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      // replace video sender track if exists
+      const sender = pc && pc.getSenders().find(s => s.track && s.track.kind === 'video');
+      if (sender) sender.replaceTrack(disp.getVideoTracks()[0]);
+      // when screen share ends, restore camera if available
+      const t = disp.getVideoTracks()[0];
+      t.onended = async () => {
+        if (localStream && localStream.getVideoTracks().length) {
+          const camTrack = localStream.getVideoTracks()[0];
+          if (sender) sender.replaceTrack(camTrack);
+        } else {
+          // stop sending video
+          if (sender) sender.replaceTrack(null);
+        }
+      };
+    } catch (err) { console.error('screen share failed', err); }
+  },
+
+  leaveMeeting() {
+    try {
+      if (dataChannel) dataChannel.close();
+      if (pc) pc.close();
+      if (localStream) localStream.getTracks().forEach(t => t.stop());
+      if (ws) ws.close();
+    } catch (e) {}
+    pc = null; dataChannel = null; ws = null; localStream = null;
+    participants.clear();
+    window.dispatchEvent(new Event('signaling:left'));
+  },
+
+  toggleAudioMute() {
+    if (!localStream) return;
+    localStream.getAudioTracks().forEach(t => t.enabled = !t.enabled);
+    return localStream.getAudioTracks().some(t => t.enabled);
+  },
+
+  toggleVideoEnabled() {
+    if (!localStream) return false;
+    localStream.getVideoTracks().forEach(t => t.enabled = !t.enabled);
+    return localStream.getVideoTracks().some(t => t.enabled);
+  }
+};
+
+
+
+
+

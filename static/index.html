@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="/styles/main.css">
   <link rel="stylesheet" href="/styles/dark.css">
 </head>
-<body>
+  <body class="dark">
   <div id="join-screen">
     <img src="/assets/logo-placeholder.png" alt="Logo" style="width: 120px;">
     <h2 data-i18n="join">Join Meeting</h2>
@@ -16,39 +16,48 @@
       <option value="es">🇪🇸 Español</option>
     </select>
     <input id="displayNameInput" placeholder="Enter your name">
-    <button id="joinBtn" onclick="joinMeeting()">Join</button>
-  </div>
-
-  <div id="waiting-room" style="display:none;">
-    <p>Waiting for host approval...</p>
+    <input id="roomInput" placeholder="Room ID (create or paste)" style="margin-top:8px;">
+    <div style="margin-top:8px;">
+      <button id="createRoomBtn">Create Room</button>
+      <button id="joinBtn">Join</button>
+    </div>
   </div>
 
   <div id="meeting-screen" style="display:none;">
     <div id="top-bar">
-      <h1>VoIP Meet</h1>
-      <button onclick="toggleTheme()">🌓</button>
+      <span id="roomLabel"></span>
     </div>
-    <div id="main-container">
-      <div id="video-grid" class="grid"></div>
-      <div id="chat-panel" class="hidden">
-        <div id="chat-messages"></div>
-        <div class="chat-input">
-          <input id="chatInput" placeholder="Type a message...">
+
+    <div id="meeting-main">
+      <div id="video-area" class="video-area remote-primary">
+        <div id="primary-video" class="primary-video">
+          <!-- remote or focused video goes here -->
+        </div>
+        <div id="pip-container" class="pip-container">
+          <!-- self view thumbnail goes here -->
         </div>
       </div>
+
+      <aside id="participants">
+        <h3>Participants</h3>
+        <ul id="participantList"></ul>
+      </aside>
+
+      <section id="chat-panel">
+        <div id="chatLog"></div>
+        <input id="chatInput" placeholder="Type message and press Enter">
+      </section>
     </div>
+
     <div id="controls">
-      <button id="muteBtn">🔇</button>
-      <button id="videoBtn">🎥</button>
-      <button id="screenBtn">🖥</button>
-      <button id="chatToggleBtn">💬</button>
-      <button id="leaveBtn">🚪</button>
+      <button id="muteBtn">Mute</button>
+      <button id="videoBtn">Start Video</button>
+      <button id="shareBtn">Share Screen</button>
+      <button id="leaveBtn" class="leave">Leave</button>
     </div>
-    <div id="transcript" class="transcript-box"></div>
   </div>
 
-  <script src="/js/lang.js"></script>
-  <script src="/js/ui.js"></script>
+  <script src="/js/signaling.js"></script>
   <script src="/js/main.js"></script>
 </body>
 </html>

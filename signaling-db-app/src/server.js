@@ -59,11 +59,13 @@ app.post('/join-meeting', async (req, res) => {
 
 // WebSocket signaling server (simple room relay)
 const server = http.createServer(app);
-const wss = new WebSocket.Server({ server, path: '/ws' });
+// allow any ws path so we can accept /ws/<roomId>
+const wss = new WebSocket.Server({ server });
 
 const rooms = new Map(); // roomId -> Set of sockets
 
 wss.on('connection', (socket, req) => {
+    console.log('New WS connection', req.url);
     // Expect path /ws/<roomId>
     const url = req.url || '';
     const match = url.match(/^\/ws\/([^\/?#]+)/);
