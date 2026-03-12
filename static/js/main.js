@@ -34,11 +34,16 @@ document.addEventListener('DOMContentLoaded', () => {
     const room = roomInput.value.trim();
     if (!room) { alert('Enter or create a room ID'); return; }
     const name = displayNameInput.value.trim() || null;
-    // join with video off by default
-    await window.signaling.joinMeeting({ room, name, video: false });
-    joinScreen.style.display = 'none';
-    meetingScreen.style.display = 'block';
-    roomLabel.textContent = `Room: ${room}`;
+    try {
+      // join with video off by default
+      await window.signaling.joinMeeting({ room, name, video: false });
+      joinScreen.style.display = 'none';
+      meetingScreen.style.display = 'block';
+      roomLabel.textContent = `Room: ${room}`;
+    } catch (err) {
+      console.error('Failed to join meeting', err);
+      alert('Could not join the meeting. Please check the console for details.');
+    }
   });
 
   muteBtn.addEventListener('click', () => {

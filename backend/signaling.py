@@ -1,6 +1,6 @@
 from fastapi import WebSocket
 import json, datetime
-import backend.config as config
+import config as config
 
 class ConnectionManager:
     def __init__(self):

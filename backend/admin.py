@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
-from backend.auth import verify_token
-from backend.signaling import connection_manager
-import backend.config as config
+from auth import verify_token
+from signaling import connection_manager
+import config as config
 
 router = APIRouter()
 

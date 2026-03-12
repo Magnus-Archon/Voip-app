@@ -21,6 +21,57 @@ let isSelfPrimary = false;   // controls whether self-view is primary or thumbna
 
 function log(...args) { console.debug('[signaling]', ...args); }
 
+function setupDataChannel(dc) {
+  dataChannel = dc;
+  dataChannel.onopen = () => log('datachannel open');
+  dataChannel.onclose = () => log('datachannel close');
+  dataChannel.onerror = (e) => console.error('datachannel error', e);
+  dataChannel.onmessage = (ev) => {
+    window.dispatchEvent(new CustomEvent('signaling:chat', {
+      detail: { text: ev.data, from: 'peer' }
+    }));
+  };
+}
+
+function createPeerConnection() {
+  if (pc) return pc;
+
+  pc = new RTCPeerConnection({
+    iceServers: [DEFAULT_STUN]
+  });
+
+  pc.onicecandidate = (event) => {
+    if (event.candidate && ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'candidate', candidate: event.candidate, room: roomId }));
+    }
+  };
+
+  pc.ontrack = (event) => {
+    ensureVideoElements();
+    // For simplicity, take the first stream
+    if (event.streams && event.streams[0]) {
+      remoteVideoEl.srcObject = event.streams[0];
+    } else {
+      const inbound = remoteVideoEl.srcObject || new MediaStream();
+      inbound.addTrack(event.track);
+      remoteVideoEl.srcObject = inbound;
+    }
+  };
+
+  pc.ondatachannel = (event) => {
+    setupDataChannel(event.channel);
+  };
+
+  // Attach any existing local tracks
+  if (localStream) {
+    localStream.getTracks().forEach((track) => {
+      pc.addTrack(track, localStream);
+    });
+  }
+
+  return pc;
+}
+
 function layoutVideoElements() {
   const videoArea = document.getElementById('video-area');
   const primaryContainer = document.getElementById('primary-video');
@@ -85,6 +136,15 @@ async function getLocalMedia(constraints = { audio: true, video: false }) {
     localStream = await navigator.mediaDevices.getUserMedia(constraints);
     ensureVideoElements();
     localVideoEl.srcObject = localStream;
+    if (pc) {
+      // sync new tracks with existing peer connection
+      localStream.getTracks().forEach((track) => {
+        const alreadySending = pc.getSenders().some((s) => s.track === track);
+        if (!alreadySending) {
+          pc.addTrack(track, localStream);
+        }
+      });
+    }
     return localStream;
   } catch (err) {
     console.error('getUserMedia failed', err);

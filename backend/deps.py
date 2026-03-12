@@ -1,7 +1,7 @@
 from fastapi import HTTPException, Depends
 from jwt import PyJWTError
 import jwt
-import backend.config as config
+import config as config
 
 def decode_invite(token: str):
     try:
